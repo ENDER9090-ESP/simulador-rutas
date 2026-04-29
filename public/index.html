@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador de Rutas – Tampico</title>
+  <meta name="description" content="Simulador en tiempo real de rutas de camión urbano en Tampico, Tamaulipas. Visualiza la posición y trayectoria de cada unidad sobre el mapa." />
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ─── DESIGN TOKENS ────────────────────────────────────────────────── */
+    :root {
+      --bg-base:        #0d1117;
+      --bg-panel:       #161b22;
+      --bg-card:        #21262d;
+      --bg-card-hover:  #2d333b;
+      --border:         #30363d;
+      --text-primary:   #e6edf3;
+      --text-secondary: #8b949e;
+      --text-muted:     #484f58;
+      --accent:         #58a6ff;
+      --accent-glow:    rgba(88,166,255,.25);
+      --green:          #3fb950;
+      --yellow:         #d29922;
+      --red:            #f85149;
+      --radius:         10px;
+      --transition:     .2s ease;
+      --font:           'Inter', system-ui, sans-serif;
+      --panel-w:        320px;
+    }
+
+    /* ─── RESET ─────────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: var(--font); background: var(--bg-base); color: var(--text-primary); overflow: hidden; }
+
+    /* ─── LAYOUT ─────────────────────────────────────────────────────────── */
+    #app {
+      display: grid;
+      grid-template-columns: var(--panel-w) 1fr;
+      grid-template-rows: auto 1fr;
+      height: 100vh;
+    }
+
+    /* ─── HEADER ─────────────────────────────────────────────────────────── */
+    header {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 20px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      z-index: 1000;
+    }
+    .header-icon {
+      font-size: 1.8rem;
+      line-height: 1;
+      filter: drop-shadow(0 0 8px rgba(88,166,255,.6));
+    }
+    .header-title { flex: 1; }
+    .header-title h1 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: -.3px;
+      color: var(--text-primary);
+    }
+    .header-title p {
+      font-size: .72rem;
+      color: var(--text-secondary);
+      margin-top: 1px;
+    }
+
+    /* Clock */
+    #reloj {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+    }
+    #reloj-display {
+      font-size: 1.6rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 2px;
+      color: var(--accent);
+      text-shadow: 0 0 20px var(--accent-glow);
+    }
+    #reloj-label {
+      font-size: .68rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    /* Status pill */
+    #status-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      font-size: .75rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+      transition: var(--transition);
+    }
+    #status-pill .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      transition: var(--transition);
+    }
+    #status-pill.online .dot  { background: var(--green); box-shadow: 0 0 6px var(--green); }
+    #status-pill.online       { color: var(--green); border-color: rgba(63,185,80,.4); }
+    #status-pill.offline .dot { background: var(--red); }
+    #status-pill.offline      { color: var(--red); border-color: rgba(248,81,73,.4); }
+
+    /* ─── SIDE PANEL ──────────────────────────────────────────────────────── */
+    #panel {
+      grid-column: 1;
+      grid-row: 2;
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Stats bar */
+    #stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .stat-item {
+      background: var(--bg-panel);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .stat-value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+    }
+    .stat-label {
+      font-size: .68rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: .8px;
+    }
+
+    /* Routes legend */
+    #rutas-legend {
+      padding: 14px 16px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-title {
+      font-size: .68rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 10px;
+    }
+    .ruta-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: var(--radius);
+      cursor: pointer;
+      transition: var(--transition);
+      margin-bottom: 3px;
+    }
+    .ruta-item:hover { background: var(--bg-card-hover); }
+    .ruta-item.active { background: var(--bg-card); }
+    .ruta-dot {
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: 0 0 6px currentColor;
+    }
+    .ruta-nombre {
+      font-size: .8rem;
+      font-weight: 500;
+      flex: 1;
+      line-height: 1.3;
+    }
+    .ruta-intervalo {
+      font-size: .68rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .ruta-count {
+      font-size: .7rem;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-base);
+      color: var(--text-secondary);
+      min-width: 22px;
+      text-align: center;
+    }
+
+    /* Buses list */
+    #buses-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px;
+    }
+    #buses-scroll::-webkit-scrollbar { width: 4px; }
+    #buses-scroll::-webkit-scrollbar-track { background: transparent; }
+    #buses-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    #buses-list { display: flex; flex-direction: column; gap: 6px; }
+
+    .bus-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: transform var(--transition), box-shadow var(--transition);
+      cursor: pointer;
+      animation: slideIn .3s ease forwards;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(-10px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .bus-card:hover {
+      transform: translateX(3px);
+      box-shadow: -3px 0 0 var(--accent);
+      border-color: rgba(88,166,255,.3);
+    }
+    .bus-icon {
+      font-size: 1.2rem;
+      width: 32px; height: 32px;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .bus-info { flex: 1; min-width: 0; }
+    .bus-id   { font-size: .72rem; font-weight: 700; color: var(--text-secondary); }
+    .bus-ruta { font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+    .bus-dir  { font-size: .65rem; color: var(--text-muted); }
+
+    /* Progress bar */
+    .bus-progress { width: 50px; }
+    .progress-bar {
+      height: 4px;
+      background: var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 2px;
+      transition: width .8s ease;
+    }
+    .progress-pct { font-size: .62rem; color: var(--text-muted); text-align: right; margin-top: 2px; }
+
+    /* Empty state */
+    #empty-state {
+      text-align: center;
+      padding: 30px 20px;
+      color: var(--text-muted);
+      font-size: .82rem;
+      display: none;
+    }
+    #empty-state .emoji { font-size: 2rem; display: block; margin-bottom: 8px; }
+
+    /* Nearby Buses Panel */
+    #nearby-panel {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(88,166,255,0.05);
+      display: none; /* Hidden until user sets location */
+    }
+    #nearby-panel.active {
+      display: block;
+      animation: slideIn .3s ease forwards;
+    }
+    .nearby-title {
+      font-size: .75rem;
+      font-weight: 700;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .nearby-title .pulse {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(88,166,255, 0.7); }
+      70% { box-shadow: 0 0 0 6px rgba(88,166,255, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(88,166,255, 0); }
+    }
+    .nearby-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .nearby-item {
+      background: var(--bg-card);
+      border: 1px solid rgba(88,166,255,0.3);
+      border-radius: var(--radius);
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: transform var(--transition);
+    }
+    .nearby-item:hover {
+      transform: translateX(3px);
+      border-color: var(--accent);
+    }
+    .nearby-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .nearby-bus-id {
+      font-size: .75rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .nearby-dist {
+      font-size: .7rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: rgba(88,166,255,0.1);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    /* User Marker */
+    .user-marker-icon {
+      background: var(--accent);
+      border: 2px solid #fff;
+      border-radius: 50%;
+      width: 16px; height: 16px;
+      box-shadow: 0 0 10px var(--accent-glow);
+    }
+
+    /* ─── MAP ─────────────────────────────────────────────────────────────── */
+    #map {
+      grid-column: 2;
+      grid-row: 2;
+      z-index: 1;
+      background: #0d1117;
+    }
+
+    /* Bus marker animation */
+    .bus-marker-anim {
+      transition: transform 1s linear !important;
+    }
+
+    /* Leaflet dark override */
+    .leaflet-container { background: #111820 !important; }
+    .leaflet-tile { filter: brightness(.85) saturate(.7) hue-rotate(190deg); }
+
+    /* Bus popup */
+    .leaflet-popup-content-wrapper {
+      background: var(--bg-card) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: var(--radius) !important;
+      box-shadow: 0 8px 32px rgba(0,0,0,.5) !important;
+      color: var(--text-primary) !important;
+      font-family: var(--font) !important;
+      font-size: .82rem !important;
+    }
+    .leaflet-popup-tip { background: var(--bg-card) !important; }
+    .leaflet-popup-close-button { color: var(--text-secondary) !important; }
+
+    /* ─── LOADING OVERLAY ────────────────────────────────────────────────── */
+    #loading {
+      position: fixed; inset: 0;
+      background: var(--bg-base);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 16px;
+      z-index: 9999;
+      transition: opacity .5s ease;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    .loading-spinner {
+      width: 40px; height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-text { color: var(--text-secondary); font-size: .88rem; }
+
+    /* ─── RESPONSIVE ─────────────────────────────────────────────────────── */
+    @media (max-width: 700px) {
+      #app {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto 1fr;
+      }
+      #panel {
+        grid-column: 1; grid-row: 2;
+        max-height: 220px;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      #map { grid-column: 1; grid-row: 3; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Loading overlay -->
+<div id="loading">
+  <div class="loading-spinner"></div>
+  <span class="loading-text">Conectando con el servidor…</span>
+</div>
+
+<div id="app">
+
+  <!-- HEADER -->
+  <header>
+    <span class="header-icon">🚌</span>
+    <div class="header-title">
+      <h1>Simulador de Rutas</h1>
+      <p>Tampico, Tamaulipas — Tiempo Real</p>
+    </div>
+
+    <div id="reloj">
+      <span id="reloj-display">0.00 min</span>
+      <span id="reloj-label">Minutos de simulación</span>
+    </div>
+
+    <div id="status-pill">
+      <span class="dot"></span>
+      <span id="status-text">Conectando…</span>
+    </div>
+  </header>
+
+  <!-- SIDE PANEL -->
+  <aside id="panel">
+
+    <!-- Stats -->
+    <div id="stats">
+      <div class="stat-item">
+        <span class="stat-value" id="stat-buses">0</span>
+        <span class="stat-label">Buses activos</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-value" id="stat-rutas">–</span>
+        <span class="stat-label">Rutas</span>
+      </div>
+    </div>
+
+    <!-- Legend -->
+    <div id="rutas-legend">
+      <p class="section-title">Rutas</p>
+      <div id="legend-list"></div>
+    </div>
+
+    <!-- Nearby Panel -->
+    <div id="nearby-panel">
+      <div class="nearby-title">
+        <div class="pulse"></div>
+        Parada Cercana (500m)
+      </div>
+      <div class="nearby-list" id="nearby-list">
+        <div style="font-size:.75rem; color:var(--text-muted); text-align:center; padding: 10px 0;">Buscando camiones...</div>
+      </div>
+    </div>
+
+    <!-- Bus list -->
+    <div id="buses-scroll">
+      <p class="section-title">Unidades en servicio</p>
+      <div id="buses-list">
+        <div id="empty-state">
+          <span class="emoji">🕐</span>
+          Esperando primer despacho…
+        </div>
+      </div>
+    </div>
+
+  </aside>
+
+  <!-- MAP -->
+  <div id="map"></div>
+
+</div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+// ─── CONFIG ───────────────────────────────────────────────────────────────────
+const API_BASE   = 'http://localhost:3000';
+const POLL_MS    = 1000;       // cada 1 segundo
+const CENTER_MAP = [22.3130, -97.8270];  // Centro del corredor Tampico-Madero-Altamira
+
+// ─── STATE ────────────────────────────────────────────────────────────────────
+let config       = null;       // CONFIG del servidor (rutas + trayectorias)
+let busMarkers   = {};         // { busId: L.Marker }
+let polylines    = {};         // { rutaId: L.Polyline }
+let rutaBusCounts = {};        // { rutaId: count }
+let pollInterval = null;
+
+const USER_RADIUS = 500;       // Metros para detectar camiones cercanos
+let userMarker   = null;       // Marcador de ubicación del usuario
+let userCircle   = null;       // Círculo de detección
+
+// ─── MAP INIT ─────────────────────────────────────────────────────────────────
+const map = L.map('map', {
+  center: CENTER_MAP,
+  zoom: 13,
+  zoomControl: true,
+  attributionControl: true
+});
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  maxZoom: 19
+}).addTo(map);
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+function busIcon(color) {
+  return L.divIcon({
+    className: 'bus-marker-anim',
+    html: `
+      <div style="
+        background:${color};
+        border:2px solid rgba(255,255,255,.7);
+        border-radius:8px;
+        width:34px;height:26px;
+        display:flex;align-items:center;justify-content:center;
+        font-size:13px;font-weight:700;color:#fff;
+        box-shadow:0 2px 8px rgba(0,0,0,.5);
+      ">&#x2192;</div>
+    `,
+    iconSize: [34, 26],
+    iconAnchor: [17, 13],
+    popupAnchor: [0, -16]
+  });
+}
+
+function setStatus(online) {
+  const pill = document.getElementById('status-pill');
+  const txt  = document.getElementById('status-text');
+  pill.className = 'online' in pill.classList
+    ? (online ? 'online' : 'offline')
+    : (online ? 'online' : 'offline');
+  pill.classList.add(online ? 'online' : 'offline');
+  pill.classList.remove(online ? 'offline' : 'online');
+  txt.textContent = online ? 'En línea' : 'Sin conexión';
+}
+
+function userLocationIcon() {
+  return L.divIcon({
+    className: 'user-marker-icon',
+    iconSize: [16, 16],
+    iconAnchor: [8, 8]
+  });
+}
+
+// ─── MAP INTERACTION ──────────────────────────────────────────────────────────
+map.on('click', (e) => {
+  const latlng = e.latlng;
+  
+  if (!userMarker) {
+    userMarker = L.marker(latlng, {
+      icon: userLocationIcon(),
+      zIndexOffset: 1000
+    }).addTo(map);
+    userMarker.bindPopup('<div style="font-weight:bold;text-align:center;">Tu Ubicación<br><span style="font-size:.7rem;color:#8b949e;font-weight:normal;">Detectando a 500m</span></div>').openPopup();
+    
+    userCircle = L.circle(latlng, {
+      radius: USER_RADIUS,
+      color: '#58a6ff',
+      fillColor: '#58a6ff',
+      fillOpacity: 0.1,
+      weight: 1,
+      dashArray: '4 4'
+    }).addTo(map);
+    
+    document.getElementById('nearby-panel').classList.add('active');
+  } else {
+    userMarker.setLatLng(latlng);
+    userCircle.setLatLng(latlng);
+    userMarker.openPopup();
+  }
+});
+
+// ─── LOAD STATIC CONFIG ──────────────────────────────────────────────────────
+async function loadConfig() {
+  try {
+    const res = await fetch(`${API_BASE}/api/config`);
+    config = await res.json();
+
+    // Draw polylines for each route
+    const legendEl = document.getElementById('legend-list');
+    legendEl.innerHTML = '';
+    document.getElementById('stat-rutas').textContent = config.rutas.length;
+
+    config.rutas.forEach(ruta => {
+      rutaBusCounts[ruta.id] = 0;
+
+      // Polyline
+      if (ruta.trayectoria.length > 1) {
+        polylines[ruta.id] = L.polyline(ruta.trayectoria, {
+          color: ruta.color,
+          weight: 4,
+          opacity: .7,
+          dashArray: '6 4',
+          lineJoin: 'round'
+        }).addTo(map);
+      }
+
+      // Legend item
+      const item = document.createElement('div');
+      item.className = 'ruta-item';
+      item.dataset.rutaId = ruta.id;
+      item.innerHTML = `
+        <span class="ruta-dot" style="background:${ruta.color};color:${ruta.color}"></span>
+        <span class="ruta-nombre">${ruta.nombre}</span>
+        <span class="ruta-intervalo">c/${ruta.intervalo}s · ${(ruta.intervalo/60).toFixed(2)}min</span>
+        <span class="ruta-count" id="count-${ruta.id}">0</span>
+      `;
+      item.addEventListener('click', () => {
+        if (ruta.trayectoria.length > 1) {
+          map.fitBounds(polylines[ruta.id].getBounds(), { padding: [40, 40] });
+        }
+      });
+      legendEl.appendChild(item);
+    });
+
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ─── POLL ESTADO ─────────────────────────────────────────────────────────────
+async function pollEstado() {
+  try {
+    const res    = await fetch(`${API_BASE}/api/estado`);
+    const estado = await res.json();
+
+    setStatus(true);
+
+    // Update clock
+    document.getElementById('reloj-display').textContent = estado.reloj.display;
+    document.getElementById('stat-buses').textContent    = estado.totalBuses;
+
+    // Reset route counts
+    config.rutas.forEach(r => { rutaBusCounts[r.id] = 0; });
+
+    // Sync bus markers
+    const activeBusIds = new Set();
+
+    estado.buses.forEach(bus => {
+      activeBusIds.add(bus.id);
+      rutaBusCounts[bus.rutaId] = (rutaBusCounts[bus.rutaId] || 0) + 1;
+
+      if (!busMarkers[bus.id]) {
+        // Create new marker
+        const marker = L.marker([bus.lat, bus.lng], {
+          icon: busIcon(bus.color),
+          title: `Bus #${bus.id} – ${bus.nombreRuta}`
+        }).addTo(map);
+
+        marker.bindPopup(() => buildPopup(bus));
+        busMarkers[bus.id] = marker;
+      } else {
+        // Update position
+        busMarkers[bus.id].setLatLng([bus.lat, bus.lng]);
+        busMarkers[bus.id].setIcon(busIcon(bus.color));
+        if (busMarkers[bus.id].isPopupOpen()) {
+          busMarkers[bus.id].setPopupContent(buildPopup(bus));
+        }
+      }
+    });
+
+    // Remove markers for buses no longer in the fleet
+    Object.keys(busMarkers).forEach(id => {
+      if (!activeBusIds.has(Number(id))) {
+        busMarkers[id].remove();
+        delete busMarkers[id];
+      }
+    });
+
+    // Update route counts in legend
+    config.rutas.forEach(ruta => {
+      const el = document.getElementById(`count-${ruta.id}`);
+      if (el) el.textContent = rutaBusCounts[ruta.id] || 0;
+    });
+
+    // Update bus list panel
+    updateBusList(estado.buses);
+
+    // Evaluate Nearby Buses
+    if (userMarker) {
+      const userLatLng = userMarker.getLatLng();
+      const nearby = [];
+      
+      estado.buses.forEach(bus => {
+        const busLatLng = L.latLng(bus.lat, bus.lng);
+        const distance = userLatLng.distanceTo(busLatLng);
+        
+        if (distance <= USER_RADIUS) {
+          nearby.push({ ...bus, distance: Math.round(distance) });
+        }
+      });
+      
+      // Sort by distance
+      nearby.sort((a, b) => a.distance - b.distance);
+      updateNearbyList(nearby);
+    }
+
+  } catch (e) {
+    setStatus(false);
+  }
+}
+
+function buildPopup(bus) {
+  return `
+    <div style="min-width:160px">
+      <div style="font-weight:700;margin-bottom:4px">🚌 Bus #${bus.id}</div>
+      <div style="color:#8b949e;font-size:.75rem;margin-bottom:6px">${bus.nombreRuta}</div>
+      <div style="display:flex;gap:6px;font-size:.75rem">
+        <span style="background:${bus.color};color:#fff;padding:2px 8px;border-radius:999px">
+          ↻ En circulación
+        </span>
+      </div>
+      <div style="margin-top:8px;font-size:.72rem;color:#8b949e">Progreso: ${bus.progreso}%</div>
+      <div style="height:4px;background:#30363d;border-radius:2px;margin-top:4px;overflow:hidden">
+        <div style="width:${bus.progreso}%;height:100%;background:${bus.color};border-radius:2px"></div>
+      </div>
+    </div>
+  `;
+}
+
+function updateBusList(buses) {
+  const list   = document.getElementById('buses-list');
+  const empty  = document.getElementById('empty-state');
+
+  if (buses.length === 0) {
+    empty.style.display = 'block';
+    // Remove old cards
+    list.querySelectorAll('.bus-card').forEach(el => el.remove());
+    return;
+  }
+  empty.style.display = 'none';
+
+  // Keyed update
+  const existing = new Set([...list.querySelectorAll('.bus-card')].map(el => el.dataset.busId));
+  const incoming  = new Set(buses.map(b => String(b.id)));
+
+  // Remove stale cards
+  list.querySelectorAll('.bus-card').forEach(el => {
+    if (!incoming.has(el.dataset.busId)) el.remove();
+  });
+
+  // Add / update cards
+  buses.forEach(bus => {
+    let card = list.querySelector(`[data-bus-id="${bus.id}"]`);
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'bus-card';
+      card.dataset.busId = bus.id;
+      card.addEventListener('click', () => {
+        if (busMarkers[bus.id]) {
+          map.setView(busMarkers[bus.id].getLatLng(), 15, { animate: true });
+          busMarkers[bus.id].openPopup();
+        }
+      });
+      list.appendChild(card);
+    }
+    card.innerHTML = `
+      <div class="bus-icon" style="background:${bus.color}22;color:${bus.color}">🚌</div>
+      <div class="bus-info">
+        <div class="bus-id">Bus #${bus.id}</div>
+        <div class="bus-ruta">${bus.nombreRuta}</div>
+        <div class="bus-dir">↻ En circulación</div>
+      </div>
+      <div class="bus-progress">
+        <div class="progress-bar">
+          <div class="progress-fill" style="width:${bus.progreso}%;background:${bus.color}"></div>
+        </div>
+        <div class="progress-pct">${bus.progreso}%</div>
+      </div>
+    `;
+  });
+}
+
+function updateNearbyList(nearby) {
+  const list = document.getElementById('nearby-list');
+  
+  if (nearby.length === 0) {
+    list.innerHTML = '<div style="font-size:.75rem; color:var(--text-muted); text-align:center; padding: 10px 0;">No hay camiones cerca en este momento.</div>';
+    return;
+  }
+  
+  list.innerHTML = nearby.map(bus => `
+    <div class="nearby-item" onclick="if(busMarkers[${bus.id}]){ map.setView(busMarkers[${bus.id}].getLatLng(), 16, {animate:true}); busMarkers[${bus.id}].openPopup(); }">
+      <div class="nearby-info">
+        <div class="bus-icon" style="background:${bus.color}22;color:${bus.color}; width:24px;height:24px;font-size:.8rem;border-radius:6px;">🚌</div>
+        <div>
+          <div class="nearby-bus-id">Bus #${bus.id}</div>
+          <div style="font-size:.65rem;color:var(--text-secondary); width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${bus.nombreRuta}</div>
+        </div>
+      </div>
+      <div class="nearby-dist">${bus.distance}m</div>
+    </div>
+  `).join('');
+}
+
+// ─── MAIN ─────────────────────────────────────────────────────────────────────
+async function init() {
+  const ok = await loadConfig();
+  document.getElementById('loading').classList.add('hidden');
+
+  if (!ok) {
+    setStatus(false);
+    return;
+  }
+
+  setStatus(true);
+  await pollEstado();
+  pollInterval = setInterval(pollEstado, POLL_MS);
+}
+
+init();
+</script>
+</body>
+</html>
